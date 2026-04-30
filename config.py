@@ -14,5 +14,4 @@ token_bot = os.getenv("SLACK_TOKEN_BOT_EVI")
 app = App(token=token_bot)
 client_slack = WebClient(token=token_bot)
 
-# Configuration variables
-model_llm = "gpt-4"  # Default placeholder
+

@@ -1,76 +1,75 @@
 import os
-import threading
+import re
+from slack_bolt import App
 from slack_bolt.adapter.socket_mode import SocketModeHandler
-from config import app, client_slack, token_app
+from dotenv import load_dotenv
 
-# --- Configuration ---
-# Channel to monitor
-MONITORED_CHANNEL_ID = "C0A4TU13JET"
+# Cargar configuración
+load_dotenv()
+SLACK_BOT_TOKEN = os.getenv("SLACK_TOKEN_BOT_EVI")
+SLACK_APP_TOKEN = os.getenv("SLACK_TOKEN_APP_EVI")
+MONITORED_CHANNEL_ID = os.getenv("MONITORED_CHANNEL_ID")
 
-# --- Helper Functions ---
-def get_channel_name(channel_id):
-    try:
-        if channel_id.startswith('D'):
-            return "DM"
-        response = client_slack.conversations_info(channel=channel_id)
-        return response["channel"]["name"]
-    except Exception:
-        return "Unknown"
+# Inicializar Slack
+app = App(token=SLACK_BOT_TOKEN)
 
-def get_user_name(user_id):
-    try:
-        response = client_slack.users_info(user=user_id)
-        return response["user"]["real_name"]
-    except Exception:
-        return "Unknown"
+def extract_text(event):
+    """Extrae todo el texto de un evento de mensaje incluyendo bloques y adjuntos."""
+    text = event.get("text", "") or ""
+    def _parse(blocks):
+        extracted = ""
+        if isinstance(blocks, list):
+            for b in blocks: extracted += _parse(b)
+        elif isinstance(blocks, dict):
+            if "text" in blocks:
+                if isinstance(blocks["text"], str): extracted += " " + blocks["text"]
+                elif isinstance(blocks["text"], dict): extracted += " " + blocks["text"].get("text", "")
+            if "elements" in blocks: extracted += _parse(blocks["elements"])
+        return extracted
 
-# --- Event Handlers ---
+    if "blocks" in event: text += _parse(event["blocks"])
+    if "attachments" in event:
+        for att in event["attachments"]:
+            for key in ["text", "pretext", "title"]:
+                if key in att: text += " " + str(att[key])
+            if "blocks" in att: text += _parse(att["blocks"])
+    return text
+
 @app.event("message")
-def handle_message_events(body, client):
+def handle_message(body):
     event = body.get("event", {})
-    channel_id = event.get("channel")
-    user_id = event.get("user")
-    text = event.get("text", "")
+    channel = event.get("channel")
     
-    # Detect if it's a workflow message (usually no user_id or specific subtype)
-    is_workflow = not user_id and (event.get("app_id") or event.get("subtype") in ["bot_message", "workflow_builder"])
-
-    # Monitor specific channel
-    if channel_id == MONITORED_CHANNEL_ID:
-        # Get user or workflow name
-        user_name = "Workflow Builder" if is_workflow else get_user_name(user_id)
+    if channel == MONITORED_CHANNEL_ID:
+        message_text = extract_text(event)
+        trigger = "Archivo ejecución de programación"
         
-        # Log basic info
-        print(f"\n📩 Message received in {channel_id} from {user_name}")
-
-        # Logic to capture the specific "Archivo ejecución de programación" message
-        message_text = text or ""
-        
-        # Extract text from blocks (common in workflows)
-        if "blocks" in event:
-            for block in event["blocks"]:
-                if "text" in block and "text" in block["text"]:
-                    message_text += " " + block["text"]["text"]
-                if "elements" in block:
-                    for element in block["elements"]:
-                        if "elements" in element:
-                            for sub in element["elements"]:
-                                if "text" in sub:
-                                    message_text += " " + sub["text"]
-
-        # Trigger detection based on image: "Archivo ejecución de programación"
-        if "Archivo ejecución de programación" in message_text:
-            print("🎯 Target workflow message detected!")
+        if trigger.lower() in message_text.lower():
+            # Extraer Datos con Regex (flexible para Slack markdown)
+            fecha_match = re.search(r"Fecha[:\* \s]+([\d\-/]+)", message_text, re.IGNORECASE)
+            turno_match = re.search(r"Turno[:\* \s]+(\w+)", message_text, re.IGNORECASE)
             
-            # TODO: Add logic to extract Fecha, Turno and File
-            # Example parsing (simplified):
-            # fecha = extract_field(message_text, "Fecha:")
-            # turno = extract_field(message_text, "Turno:")
-            
-            # Start your process here
-            # trigger_validation_process(event)
+            val_fecha = fecha_match.group(1).strip() if fecha_match else "N/A"
+            val_turno = turno_match.group(1).strip() if turno_match else "N/A"
 
-# --- Main ---
+            # Log Visual Profesional
+            print("\n" + "🚀 " + "━"*36)
+            print("  NUEVA EJECUCIÓN DETECTADA")
+            print(f"  📅 Fecha: {val_fecha}")
+            print(f"  🕒 Turno: {val_turno}")
+            print("━"*40, flush=True)
+        else:
+            # Log minimalista para mensajes normales
+            print("  ▫️ Mensaje recibido (sin disparador)", flush=True)
+
+@app.event("app_mention")
+def handle_mention(say):
+    say("👋 ¡Hola! Soy **Bot Validador**. Estoy activo y monitoreando este canal.")
+
 if __name__ == "__main__":
-    print(f"⚡️ Bot is running and monitoring channel {MONITORED_CHANNEL_ID}...", flush=True)
-    SocketModeHandler(app, token_app).start()
+    print("\n" + "═"*45)
+    print("🤖 Bot Validador: ESTADO ACTIVO")
+    print(f"📡 Canal monitoreado: {MONITORED_CHANNEL_ID}")
+    print("═"*45 + "\n", flush=True)
+    
+    SocketModeHandler(app, SLACK_APP_TOKEN).start()
